@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>VPC console</title>
+<meta name="claude:search" content="A prototype console for AWS VPC resources with sample data. People view a network map by Availability Zone, trace a subnet’s route to the internet, and browse, add or delete rows in ten tables. Blueprint-like layout, light and dark.">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef2f6;--card:#fff;--ink:#132238;--mute:#586a82;--line:#c3cfdd;--pub:#087f72;--prv:#5146b8;--bad:#b4233c;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0d1a2b;--card:#152538;--ink:#e6eef8;--mute:#9db0c8;--line:#31475f;--pub:#4fd1bd;--prv:#a9a0ff;--bad:#ff8095;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0d1a2b;--card:#152538;--ink:#e6eef8;--mute:#9db0c8;--line:#31475f;--pub:#4fd1bd;--prv:#a9a0ff;--bad:#ff8095;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 'IBM Plex Sans',system-ui,sans-serif}
+main{max-width:1100px;margin:auto;padding:20px}
+h1,h2{font-family:'IBM Plex Sans Condensed','IBM Plex Sans',sans-serif;margin:0}
+h1{font-size:28px}h2{font-size:20px;margin-bottom:8px}
+p{margin:4px 0;color:var(--mute)}
+button,input,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:4px;padding:6px 10px}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--prv);outline-offset:2px}
+nav{display:flex;gap:6px;overflow-x:auto;padding:14px 2px;border-bottom:1px solid var(--line);margin-bottom:18px}
+nav button{white-space:nowrap}
+[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.vpc{border:2px solid var(--ink);border-radius:10px;padding:14px}
+.azs{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:10px}
+.az{border:1px dashed var(--mute);border-radius:6px;padding:10px}
+.sub{display:block;width:100%;text-align:left;margin-top:10px;border-left:8px solid var(--prv);padding:12px}
+.sub.pub{border-left-color:var(--pub)}
+.sub[aria-pressed=true]{background:var(--card);color:var(--ink);outline:3px solid var(--ink)}
+.igw{width:fit-content;margin:0 auto -2px;border:2px solid var(--ink);border-bottom:0;border-radius:8px 8px 0 0;padding:6px 18px;background:var(--card);position:relative}
+.path{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.hop{border:1px solid var(--line);background:var(--card);border-radius:20px;padding:4px 14px}
+.bad{color:var(--bad);font-weight:500}
+.scroll{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:6px}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-weight:600;color:var(--mute)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-top:16px}
+label{display:grid;gap:2px;color:var(--mute)}
+</style>
+</head>
+<body>
+<main>
+<h1>VPC console</h1>
+<p>Prototype with sample data. Not connected to AWS or a database; changes reset on reload.</p>
+<nav id="nav"></nav>
+<div id="view"></div>
+<p id="msg" role="status"></p>
+</main>
+<script>
+const T={};
+function t(key,label,cols,rows){T[key]={label,cols:cols.split(' '),rows:rows.split(';').map(r=>Object.fromEntries(r.split('|').map((v,i)=>[cols.split(' ')[i],v])))}}
+t('vpcs','VPCs','id vpc_id name cidr_block state is_default tenancy','vpc-uuid-001|vpc-0a123456789|production-vpc|10.0.0.0/16|AVAILABLE|false|DEFAULT');
+t('subnets','Subnets','id vpc_id subnet_id name cidr_block availability_zone map_public_ip_on_launch',[1,2,3,4].map(n=>`subnet-uuid-00${n}|vpc-uuid-001|subnet-00${n}|${n%2?'public':'private'}-subnet-1${n<3?'a':'b'}|10.0.${n}.0/24|ap-south-1${n<3?'a':'b'}|${n%2==1}`).join(';'));
+t('internet_gateways','Internet gateways','id internet_gateway_id name vpc_id state','igw-uuid-001|igw-001|production-igw|vpc-uuid-001|ATTACHED');
+t('nat_gateways','NAT gateways','id nat_gateway_id name vpc_id subnet_id connectivity_type allocation_id public_ip private_ip state','nat-uuid-001|nat-001|nat-gateway-1a|vpc-uuid-001|subnet-uuid-001|PUBLIC|eipalloc-001|13.201.10.20|10.0.1.10|AVAILABLE;nat-uuid-002|nat-002|nat-gateway-1b|vpc-uuid-001|subnet-uuid-003|PUBLIC|eipalloc-002|13.201.10.21|10.0.3.10|AVAILABLE');
+t('route_tables','Route tables','id route_table_id name vpc_id is_main state','rt-uuid-001|rtb-001|public-route-table|vpc-uuid-001|false|ACTIVE;rt-uuid-002|rtb-002|private-route-table-1a|vpc-uuid-001|false|ACTIVE;rt-uuid-003|rtb-003|main-route-table|vpc-uuid-001|true|ACTIVE;rt-uuid-004|rtb-004|private-route-table-1b|vpc-uuid-001|false|ACTIVE');
+const L='10.0.0.0/16|local||ACTIVE|CreateRouteTable';
+t('routes','Routes','id route_table_id destination_cidr_block gateway_id nat_gateway_id state origin',`route-001|rt-uuid-001|${L};route-002|rt-uuid-001|0.0.0.0/0|igw-001||ACTIVE|CreateRoute;route-003|rt-uuid-002|${L};route-004|rt-uuid-002|0.0.0.0/0||nat-001|ACTIVE|CreateRoute;route-005|rt-uuid-003|${L};route-006|rt-uuid-004|${L};route-007|rt-uuid-004|0.0.0.0/0||nat-002|ACTIVE|CreateRoute`);
+t('network_acls','Network ACLs','id network_acl_id name vpc_id is_default state','acl-uuid-001|acl-001|production-acl|vpc-uuid-001|false|ACTIVE;acl-uuid-002|acl-002|production-default-acl|vpc-uuid-001|true|ACTIVE');
+t('network_acl_entries','ACL entries','id network_acl_id rule_number protocol rule_action egress cidr_block port_range_from port_range_to','entry-001|acl-uuid-001|100|6|ALLOW|false|0.0.0.0/0|443|443;entry-002|acl-uuid-001|110|6|ALLOW|false|10.0.0.0/16|22|22;entry-003|acl-uuid-001|100|-1|ALLOW|true|0.0.0.0/0||;entry-004|acl-uuid-002|100|-1|ALLOW|false|0.0.0.0/0||;entry-005|acl-uuid-002|100|-1|ALLOW|true|0.0.0.0/0||');
+t('subnet_route_table_associations','Route associations','id subnet_id route_table_id association_id',[1,2,3,4].map(n=>`rta-uuid-00${n}|subnet-uuid-00${n}|rt-uuid-00${[1,2,1,4][n-1]}|rtbassoc-00${n}`).join(';'));
+t('subnet_network_acl_associations','ACL associations','id subnet_id network_acl_id association_id',[1,2,3,4].map(n=>`naa-uuid-00${n}|subnet-uuid-00${n}|acl-uuid-001|aclassoc-00${n}`).join(';'));
+
+const REF={vpc_id:'vpcs',subnet_id:'subnets',route_table_id:'route_tables',network_acl_id:'network_acls'};
+const OWN={vpcs:'vpc_id',subnets:'subnet_id',route_tables:'route_table_id',network_acls:'network_acl_id'};
+const $=s=>document.querySelector(s),R=k=>T[k].rows,by=(k,id)=>R(k).find(r=>r.id===id);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const isRef=(k,c)=>REF[c]&&OWN[k]!==c;
+const show=(k,c,v)=>isRef(k,c)&&by(REF[c],v)?by(REF[c],v).name:v||'—';
+let tab='map',sel='subnet-uuid-002',q='',armed='';
+
+function table(id){const a=R('subnet_route_table_associations').find(x=>x.subnet_id===id);return a?by('route_tables',a.route_table_id):R('route_tables').find(x=>x.is_main==='true')}
+const def=id=>R('routes').find(r=>r.route_table_id===table(id)?.id&&r.destination_cidr_block==='0.0.0.0/0');
+const igw=g=>R('internet_gateways').some(i=>i.internet_gateway_id===g&&i.state==='ATTACHED');
+const isPub=id=>igw(def(id)?.gateway_id);
+function replies(id){const a=R('subnet_network_acl_associations').find(x=>x.subnet_id===id);if(!a)return true;
+const m=R('network_acl_entries').filter(e=>e.network_acl_id===a.network_acl_id&&e.egress==='false'&&e.cidr_block==='0.0.0.0/0'&&['-1','6'].includes(e.protocol)).sort((x,y)=>x.rule_number-y.rule_number).find(e=>e.protocol==='-1'||(+e.port_range_from<=1024&&+e.port_range_to>=65535));return m?.rule_action==='ALLOW'}
+
+function trace(){const s=by('subnets',sel);if(!s)return'';const d=def(sel),hops=[s.name,table(sel)?.name||'no route table'],warn=[],check=[sel];let ok=false;
+if(isPub(sel)){hops.push(d.gateway_id,'Internet');ok=true;if(s.map_public_ip_on_launch!=='true')warn.push('Resources here need a public IPv4 address to reach the internet.')}
+else if(d?.nat_gateway_id){const n=R('nat_gateways').find(x=>x.nat_gateway_id===d.nat_gateway_id);hops.push(d.nat_gateway_id);
+if(n&&n.connectivity_type==='PUBLIC'&&isPub(n.subnet_id)){ok=true;check.push(n.subnet_id);hops.push(def(n.subnet_id).gateway_id,'Internet');if(by('subnets',n.subnet_id).availability_zone!==s.availability_zone)warn.push('This NAT gateway is in another Availability Zone.')}}
+if(!ok)warn.push('No working route to the internet.');
+else if(!check.every(replies))warn.push('The network ACL blocks TCP replies: there is no inbound allow for ports 1024–65535 from 0.0.0.0/0. Add one under ACL entries.');
+return`<h2 style="margin-top:20px">Outbound path from ${esc(s.name)}</h2><div class="path">${hops.map(h=>`<span class="hop">${esc(h)}</span>`).join('<span aria-hidden="true">→</span>')}</div>${warn.map(w=>`<p class="bad">${w}</p>`).join('')||'<p>Route and ACL reply checks pass. Security groups are not modelled.</p>'}`}
+
+function map(){const v=R('vpcs')[0];if(!v)return'<p>No VPC yet. Add one under VPCs.</p>';
+const subs=R('subnets').filter(s=>s.vpc_id===v.id),azs=[...new Set(subs.map(s=>s.availability_zone))].sort(),g=R('internet_gateways').find(i=>i.vpc_id===v.id&&i.state==='ATTACHED');
+return`<div class="igw">${g?'Internet gateway '+esc(g.internet_gateway_id):'No internet gateway'}</div><section class="vpc"><h2>${esc(v.name)} ${esc(v.cidr_block)}</h2><p>Select a subnet to trace its traffic. Green is public, violet is private.</p><div class="azs">${azs.map(z=>`<div class="az"><b>${esc(z)}</b>${subs.filter(s=>s.availability_zone===z).map(s=>`<button class="sub ${isPub(s.id)?'pub':''}" aria-pressed="${s.id===sel}" data-sub="${esc(s.id)}"><b>${esc(s.name)}</b><br>${esc(s.cidr_block)}, ${isPub(s.id)?'public':'private'}${R('nat_gateways').filter(n=>n.subnet_id===s.id).map(n=>`<br>Contains ${esc(n.name)}`).join('')}</button>`).join('')}</div>`).join('')}</div></section>${trace()}`}
+
+function rowsHtml(){const x=T[tab],c=x.cols.slice(1);const f=x.rows.filter(r=>c.some(k=>show(tab,k,r[k]).toLowerCase().includes(q.toLowerCase())));
+return`<tr>${c.map(k=>`<th>${k}</th>`).join('')}<th></th></tr>`+(f.map(r=>`<tr>${c.map(k=>`<td>${esc(show(tab,k,r[k]))}</td>`).join('')}<td><button data-del="${esc(r.id)}">${armed===r.id?'Confirm delete':'Delete'}</button></td></tr>`).join('')||`<tr><td colspan="${c.length+1}">No rows to show.</td></tr>`)}
+
+function field(k){const l=isRef(tab,k)?R(REF[k]).map(r=>[r.id,r.name]):{rule_action:[['ALLOW','ALLOW'],['DENY','DENY']],egress:[['false','false (inbound)'],['true','true (outbound)']],connectivity_type:[['PUBLIC','PUBLIC'],['PRIVATE','PRIVATE']]}[k];
+return`<label>${k}${l?`<select name="${k}">${l.map(([v,n])=>`<option value="${esc(v)}">${esc(n)}</option>`).join('')}</select>`:`<input name="${k}">`}</label>`}
+
+function render(){
+$('#nav').innerHTML=[['map','Network map'],...Object.entries(T).map(([k,x])=>[k,x.label])].map(([k,l])=>`<button data-tab="${k}" aria-pressed="${k===tab}">${l}</button>`).join('');
+$('#view').innerHTML=tab==='map'?map():`<h2>${T[tab].label}</h2><div class="bar"><input id="q" placeholder="Search rows" aria-label="Search rows" value="${esc(q)}"></div><div class="scroll"><table id="tb">${rowsHtml()}</table></div><h2 style="margin-top:24px">Add a row</h2><form>${T[tab].cols.slice(1).map(field).join('')}<button>Add row</button></form>`}
+
+const ip=c=>{const m=/^(\d+)\.(\d+)\.(\d+)\.(\d+)\/(\d+)$/.exec(c||'');if(!m||m.slice(1,5).some(n=>n>255)||m[5]>32)return null;const a=m.slice(1,5).reduce((s,n)=>s*256+ +n,0),size=2**(32-m[5]);const lo=a-a%size;return[lo,lo+size-1]};
+function invalid(o){
+if(!o[T[tab].cols.find((c,i)=>i&&!isRef(tab,c))]&&!tab.includes('assoc'))return'Fill in the first text field.';
+if(OWN[tab]&&R(tab).some(r=>r[OWN[tab]]===o[OWN[tab]]))return'That resource ID already exists.';
+if(tab==='vpcs'&&!ip(o.cidr_block))return'Enter a valid IPv4 CIDR, such as 10.1.0.0/16.';
+if(tab==='subnets'){const n=ip(o.cidr_block),v=ip(by('vpcs',o.vpc_id)?.cidr_block);if(!n||!v||n[0]<v[0]||n[1]>v[1])return'The subnet CIDR must sit inside the VPC CIDR.';
+if(R(tab).some(r=>{const b=ip(r.cidr_block);return r.vpc_id===o.vpc_id&&n[0]<=b[1]&&b[0]<=n[1]}))return'This CIDR overlaps another subnet.'}
+if(tab==='routes'){if(!ip(o.destination_cidr_block))return'Enter a valid destination CIDR.';if(!o.gateway_id===!o.nat_gateway_id)return'Set exactly one target: gateway_id or nat_gateway_id.';if(R(tab).some(r=>r.route_table_id===o.route_table_id&&r.destination_cidr_block===o.destination_cidr_block))return'This route table already has that destination.'}
+if(tab==='network_acl_entries'&&R(tab).some(r=>r.network_acl_id===o.network_acl_id&&+r.rule_number===+o.rule_number&&r.egress===o.egress))return'That rule number is already used for this direction.';
+if(tab.includes('assoc')&&R(tab).some(r=>r.subnet_id===o.subnet_id))return'This subnet already has an association. Delete it first.';
+}
+
+addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+if(d.tab){tab=d.tab;q='';armed=''}else if(d.sub)sel=d.sub;else if(d.del){
+if(armed!==d.del){armed=d.del;$('#tb').innerHTML=rowsHtml();return}
+const r=by(tab,d.del),used=Object.keys(T).some(k=>R(k).some(x=>Object.keys(REF).some(c=>REF[c]===tab&&isRef(k,c)&&x[c]===r.id)||(tab==='nat_gateways'&&k==='routes'&&x.nat_gateway_id===r.nat_gateway_id)||(tab==='internet_gateways'&&k==='routes'&&x.gateway_id===r.internet_gateway_id)));
+armed='';if(used){$('#msg').textContent='Other rows still depend on this one. Delete those first.';render();return}T[tab].rows=R(tab).filter(x=>x!==r)}else return;
+$('#msg').textContent='';render()});
+addEventListener('input',e=>{if(e.target.id==='q'){q=e.target.value;$('#tb').innerHTML=rowsHtml()}});
+addEventListener('submit',e=>{e.preventDefault();const o=Object.fromEntries([...new FormData(e.target)].map(([k,v])=>[k,v.trim()]));const err=invalid(o);
+if(err){$('#msg').textContent=err;return}o.id='new-'+Date.now();R(tab).push(o);render();$('#msg').textContent='Row added.'});
+render();
+</script>
+</body>
+</html>
